@@ -4,6 +4,9 @@ phases:
   install:
     runtime-versions:
       python: 3.11
+    commands:
+      - echo "Installing jq..."
+      - apt-get update -qq && apt-get install -y -qq jq > /dev/null
       
   pre_build:
     commands:
@@ -24,11 +27,13 @@ phases:
           --query SecretString \
           --output text | jq -r '.password')
         
-        # Send SSM command
+        echo "Got password (length: ${#DB_PASSWORD})"
+        
+        # Send SSM command with inline password
         COMMAND_ID=$(aws ssm send-command \
           --instance-ids "$INSTANCE_ID" \
           --document-name "AWS-RunShellScript" \
-          --parameters "commands=[ 
+          --parameters "commands=[
             \"set -ex\",
             \"export HOME=/root\",
             \"export PATH=/usr/bin:/usr/local/bin:/usr/sbin:/sbin\",
@@ -38,7 +43,7 @@ phases:
             \"rm -rf /opt/geckoterminal-self-hosted\",
             \"git clone https://github.com/ArcSolis-Limited/geckoterminal-self-hosted.git /opt/geckoterminal-self-hosted\",
             \"cd /opt/geckoterminal-self-hosted\",
-            \"echo '$DB_PASSWORD' > db_password.txt\",
+            \"printf '%s' '${DB_PASSWORD}' > db_password.txt\",
             \"docker compose pull || true\",
             \"docker compose up -d --build\",
             \"sleep 30\",
