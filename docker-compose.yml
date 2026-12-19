@@ -1,0 +1,69 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  collector:
+    build:
+      context: ./collector
+      dockerfile: Dockerfile
+    environment:
+      - GECKO_DB_HOST=geckoterminal-cluster.cluster-c188igseo9bs.eu-west-2.rds.amazonaws.com
+      - GECKO_DB_PORT=5432
+      - GECKO_DB_NAME=gecko_data
+      - GECKO_DB_USER=gecko
+      - GECKO_DB_PASSWORD_FILE=/run/secrets/db_password
+      - GECKO_REDIS_URL=redis://redis:6379
+      - GECKO_CHAINS=ethereum,base,bsc,arbitrum,elysium,robinhood
+    secrets:
+      - db_password
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    volumes:
+      - ./collector/config:/app/config:ro
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - GECKO_DB_HOST=geckoterminal-cluster.cluster-c188igseo9bs.eu-west-2.rds.amazonaws.com
+      - GECKO_DB_PORT=5432
+      - GECKO_DB_NAME=gecko_data
+      - GECKO_DB_USER=gecko
+      - GECKO_DB_PASSWORD_FILE=/run/secrets/db_password
+      - GECKO_REDIS_URL=redis://redis:6379
+    secrets:
+      - db_password
+    depends_on:
+      - redis
+      - collector
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+secrets:
+  db_password:
+    file: ./db_password.txt
+
+volumes:
+  redis_data:
