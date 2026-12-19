@@ -17,22 +17,33 @@ phases:
         
         echo "Deploying to instance: $INSTANCE_ID"
         
+        # Get DB password from Secrets Manager
+        DB_PASSWORD=$(aws secretsmanager get-secret-value \
+          --secret-id geckoterminal/db-credentials \
+          --region eu-west-2 \
+          --query SecretString \
+          --output text | jq -r '.password')
+        
         # Send SSM command
         COMMAND_ID=$(aws ssm send-command \
           --instance-ids "$INSTANCE_ID" \
           --document-name "AWS-RunShellScript" \
-          --parameters 'commands=[ 
-            "set -ex",
-            "cd /opt/geckoterminal-self-hosted || (sudo mkdir -p /opt/geckoterminal-self-hosted && sudo chown ubuntu:ubuntu /opt/geckoterminal-self-hosted && cd /opt/geckoterminal-self-hosted)",
-            "test -d .git || git clone https://github.com/ArcSolis-Limited/geckoterminal-self-hosted.git .",
-            "git fetch origin",
-            "git reset --hard origin/main",
-            "docker-compose pull || true",
-            "docker-compose down || true",
-            "docker-compose up -d --build",
-            "sleep 10",
-            "curl -sf http://localhost:8000/health || (docker-compose logs && exit 1)"
-          ]' \
+          --parameters "commands=[ 
+            \"set -ex\",
+            \"export HOME=/root\",
+            \"export PATH=/usr/bin:/usr/local/bin:/usr/sbin:/sbin\",
+            \"docker ps -q --filter 'publish=6379' | xargs -r docker stop || true\",
+            \"docker ps -q --filter 'publish=8000' | xargs -r docker stop || true\",
+            \"docker ps -aq | xargs -r docker rm || true\",
+            \"rm -rf /opt/geckoterminal-self-hosted\",
+            \"git clone https://github.com/ArcSolis-Limited/geckoterminal-self-hosted.git /opt/geckoterminal-self-hosted\",
+            \"cd /opt/geckoterminal-self-hosted\",
+            \"echo '$DB_PASSWORD' > db_password.txt\",
+            \"docker compose pull || true\",
+            \"docker compose up -d --build\",
+            \"sleep 30\",
+            \"curl -sf http://localhost:8000/health\"
+          ]" \
           --region eu-west-2 \
           --query "Command.CommandId" \
           --output text)
