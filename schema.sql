@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS pools (
     fdv NUMERIC(78, 18),
     volume_24h NUMERIC(78, 18),
     txns_24h INTEGER,
+    fee VARCHAR(20),
+    dex_id VARCHAR(50),
+    image_url TEXT,
     updated_at TIMESTAMP DEFAULT NOW(),
     created_at TIMESTAMP DEFAULT NOW()
 );
@@ -62,6 +65,7 @@ CREATE TABLE IF NOT EXISTS pools (
 CREATE INDEX IF NOT EXISTS idx_pools_chain ON pools(chain);
 CREATE INDEX IF NOT EXISTS idx_pools_base ON pools(base_token);
 CREATE INDEX IF NOT EXISTS idx_pools_quote ON pools(quote_token);
+CREATE INDEX IF NOT EXISTS idx_pools_created ON pools(created_at DESC);
 
 -- Last sync tracking
 CREATE TABLE IF NOT EXISTS sync_status (

@@ -151,6 +151,120 @@ async def status():
         }
     return {"status": "redis_not_connected"}
 
+@app.get("/api/v1/new-pools/{chain}")
+async def get_new_pools(chain: str, limit: int = 20):
+    """Get new pools for a chain (GeckoTerminal format)"""
+    
+    cache_key = f"new_pools:{chain}"
+    if redis_client:
+        cached = await redis_client.get(cache_key)
+        if cached:
+            return json.loads(cached)
+    
+    if db_pool:
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetch("""
+                SELECT pool, chain, base_token, quote_token, name, price,
+                       liquidity, volume_24h, txns_24h, fee, dex_id, image_url, created_at
+                FROM pools
+                WHERE chain = $1
+                ORDER BY created_at DESC
+                LIMIT $2
+            """, chain.lower(), limit)
+            
+            if rows:
+                pools_data = []
+                for r in rows:
+                    pools_data.append({
+                        "id": r['pool'],
+                        "type": "pools",
+                        "attributes": {
+                            "name": r['name'] or "",
+                            "address": r['pool'],
+                            "base_token_price_usd": str(r['price']) if r['price'] else "0",
+                            "total_reserve_in_usd": str(r['liquidity']) if r['liquidity'] else "0",
+                            "volume_usd": {
+                                "h24": str(r['volume_24h']) if r['volume_24h'] else "0"
+                            },
+                            "transactions": {
+                                "h24": {
+                                    "buys": r['txns_24h'] or 0,
+                                    "sells": 0
+                                }
+                            },
+                            "fee_tier": r['fee'] or ""
+                        },
+                        "relationships": {
+                            "base_token": {"data": {"id": r['base_token'] or ""}},
+                            "quote_token": {"data": {"id": r['quote_token'] or ""}}
+                        }
+                    })
+                
+                result = {"data": pools_data}
+                
+                if redis_client:
+                    await redis_client.setex(cache_key, 30, json.dumps(result))
+                
+                return result
+    
+    return {"data": []}
+
+@app.get("/api/v1/pools/{chain}/{pool}")
+async def get_pool_details(chain: str, pool: str):
+    """Get pool details (GeckoTerminal format)"""
+    
+    cache_key = f"pool:{chain}:{pool}"
+    if redis_client:
+        cached = await redis_client.get(cache_key)
+        if cached:
+            return json.loads(cached)
+    
+    if db_pool:
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow("""
+                SELECT pool, chain, base_token, quote_token, name, price,
+                       liquidity, market_cap, fdv, volume_24h, txns_24h, fee, dex_id, image_url
+                FROM pools
+                WHERE chain = $1 AND pool = $2
+            """, chain.lower(), pool.lower())
+            
+            if row:
+                result = {
+                    "data": {
+                        "id": row['pool'],
+                        "type": "pools",
+                        "attributes": {
+                            "name": row['name'] or "",
+                            "address": row['pool'],
+                            "base_token_price_usd": str(row['price']) if row['price'] else "0",
+                            "total_reserve_in_usd": str(row['liquidity']) if row['liquidity'] else "0",
+                            "market_cap_usd": str(row['market_cap']) if row['market_cap'] else "0",
+                            "fdv_usd": str(row['fdv']) if row['fdv'] else "0",
+                            "volume_usd": {
+                                "h24": str(row['volume_24h']) if row['volume_24h'] else "0"
+                            },
+                            "transactions": {
+                                "h24": {
+                                    "buys": row['txns_24h'] or 0,
+                                    "sells": 0
+                                }
+                            },
+                            "fee_tier": row['fee'] or ""
+                        },
+                        "relationships": {
+                            "base_token": {"data": {"id": row['base_token'] or ""}},
+                            "quote_token": {"data": {"id": row['quote_token'] or ""}}
+                        }
+                    }
+                }
+                
+                if redis_client:
+                    await redis_client.setex(cache_key, 60, json.dumps(result))
+                
+                return result
+    
+    raise HTTPException(status_code=404, detail="Pool not found")
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)

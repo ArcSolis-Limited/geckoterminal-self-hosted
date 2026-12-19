@@ -74,6 +74,22 @@ class GeckoCollector:
         except Exception as e:
             logger.error(f"Error fetching pools for {chain}: {e}")
             return []
+    
+    async def fetch_pool_details(self, chain: str, pool: str) -> dict:
+        """Fetch pool details from GeckoTerminal"""
+        url = f"{GECKO_API_BASE}/{chain}/pools/{pool}"
+        try:
+            async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                if resp.status == 429:
+                    await asyncio.sleep(60)
+                    return {}
+                if resp.status != 200:
+                    return {}
+                data = await resp.json()
+                return data.get("data", {})
+        except Exception as e:
+            logger.debug(f"Pool details fetch error for {pool}: {e}")
+            return {}
             
     async def fetch_candles(self, chain: str, pool: str, resolution: int = 5) -> list:
         """Fetch OHLCV candles for a pool"""
@@ -144,6 +160,58 @@ class GeckoCollector:
                 float(attrs.get("price_from_in_usd", 0) or 0),
                 attrs.get("tx_from_address")
                 )
+    
+    async def store_pool(self, chain: str, pool_data: dict):
+        """Store pool data in database"""
+        if not pool_data:
+            return
+        
+        attrs = pool_data.get("attributes", {})
+        pool_addr = attrs.get("address", "").lower()
+        if not pool_addr:
+            return
+        
+        pool_id = pool_data.get("id", pool_addr)
+        
+        # Extract token addresses from relationships
+        relationships = pool_data.get("relationships", {})
+        base_token = relationships.get("base_token", {}).get("data", {}).get("id", "")
+        quote_token = relationships.get("quote_token", {}).get("data", {}).get("id", "")
+        
+        # Extract volume and transactions
+        volume_usd = attrs.get("volume_usd", {})
+        volume_24h = float(volume_usd.get("h24", 0) or 0)
+        
+        txns = attrs.get("transactions", {}).get("h24", {})
+        txns_24h = (txns.get("buys", 0) or 0) + (txns.get("sells", 0) or 0)
+        
+        async with self.db.acquire() as conn:
+            await conn.execute("""
+                INSERT INTO pools (pool, chain, base_token, quote_token, name, price, 
+                                   liquidity, volume_24h, txns_24h, fee, dex_id, image_url, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+                ON CONFLICT (pool) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    price = EXCLUDED.price,
+                    liquidity = EXCLUDED.liquidity,
+                    volume_24h = EXCLUDED.volume_24h,
+                    txns_24h = EXCLUDED.txns_24h,
+                    fee = EXCLUDED.fee,
+                    updated_at = NOW()
+            """,
+            pool_id,
+            chain.lower(),
+            base_token,
+            quote_token,
+            attrs.get("name", ""),
+            float(attrs.get("base_token_price_usd", 0) or 0),
+            float(attrs.get("total_reserve_in_usd", 0) or 0),
+            volume_24h,
+            txns_24h,
+            attrs.get("fee_tier", ""),
+            pool_data.get("relationships", {}).get("dex", {}).get("data", {}).get("id", ""),
+            attrs.get("image_url", "")
+            )
                 
     async def collect_chain(self, chain: str):
         """Collect data for a single chain"""
@@ -164,21 +232,24 @@ class GeckoCollector:
                     pool_addr = pool.get("attributes", {}).get("address", "").lower()
                     if not pool_addr:
                         continue
-                        
+                    
+                    # Store pool data
+                    await self.store_pool(chain, pool)
+                    
                     # Candles
                     candles = await self.fetch_candles(chain, pool_addr)
                     if candles:
                         await self.store_candles(chain, pool_addr, candles)
-                        
+                    
                     await asyncio.sleep(RATE_LIMIT_DELAY)
                     
                     # Trades
                     trades = await self.fetch_trades(chain, pool_addr)
                     if trades:
                         await self.store_trades(chain, pool_addr, trades)
-                        
-                    await asyncio.sleep(RATE_LIMIT_DELAY)
                     
+                    await asyncio.sleep(RATE_LIMIT_DELAY)
+                
                 # Update sync status
                 self.redis.set(f"collector:last_update:{chain}", datetime.utcnow().isoformat())
                 self.redis.set("collector:last_update", datetime.utcnow().isoformat())
@@ -186,7 +257,7 @@ class GeckoCollector:
                 
             except Exception as e:
                 logger.error(f"Collection error for {chain}: {e}")
-                
+            
             # Wait before next cycle (5 minutes)
             await asyncio.sleep(300)
             
