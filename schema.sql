@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS candles (
 CREATE INDEX IF NOT EXISTS idx_candles_chain_pool ON candles(chain, pool);
 CREATE INDEX IF NOT EXISTS idx_candles_chain_pool_res_time ON candles(chain, pool, resolution, timestamp DESC);
 
+-- Add unique constraint for candle deduplication
+CREATE UNIQUE INDEX IF NOT EXISTS idx_candles_unique ON candles(chain, pool, resolution, timestamp);
+
 -- Trades table
 CREATE TABLE IF NOT EXISTS trades (
     id VARCHAR(128) PRIMARY KEY,

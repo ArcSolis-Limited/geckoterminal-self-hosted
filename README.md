@@ -1,6 +1,6 @@
 # GeckoTerminal Self-Hosted Infrastructure
 
-This directory contains the infrastructure and configuration for running a self-hosted GeckoTerminal data collector.
+This directory contains the infrastructure and configuration for running a self-hosted GeckoTerminal data collector with API v2 compatibility.
 
 ## Infrastructure
 
@@ -21,15 +21,43 @@ This directory contains the infrastructure and configuration for running a self-
 | `geckoterminal/db-credentials` | Aurora PostgreSQL credentials |
 | `geckoterminal/config` | Infrastructure configuration |
 
-## API Endpoints
+## API v2 Endpoints
 
-Once deployed, the self-hosted API will be available at:
+Once deployed, the self-hosted API v2 is available at:
 
-- Health: `http://172.31.27.246:8000/health`
-- Candles: `http://172.31.27.246:8000/api/v1/candles/{chain}/{pool}?resolution=5m&limit=96`
-- Trades: `http://172.31.27.246:8000/api/v1/trades/{chain}/{pool}?limit=50`
+### Networks
+- `GET /api/v2/networks` - List supported networks
+- `GET /api/v2/networks/{network}/dexes` - List DEXes on network
 
-### Supported Chains
+### Pools
+- `GET /api/v2/networks/{network}/pools/{address}` - Specific pool
+- `GET /api/v2/networks/{network}/pools/multi/{addresses}` - Multiple pools (comma-separated)
+- `GET /api/v2/networks/{network}/pools` - Top pools by network
+- `GET /api/v2/networks/{network}/dexes/{dex}/pools` - Top pools by DEX
+- `GET /api/v2/networks/{network}/new_pools` - New pools by network
+- `GET /api/v2/networks/new_pools` - New pools across all networks
+- `GET /api/v2/networks/trending_pools` - Trending pools (all networks)
+- `GET /api/v2/networks/{network}/trending_pools` - Trending by network
+- `GET /api/v2/search/pools?query={query}` - Search pools
+
+### OHLCV (timeframe: day, hour, minute)
+- `GET /api/v2/networks/{network}/pools/{pool}/ohlcv/{timeframe}` - OHLCV data
+
+### Trades
+- `GET /api/v2/networks/{network}/pools/{pool}/trades` - Recent trades (24h)
+
+### Tokens
+- `GET /api/v2/networks/{network}/tokens/{address}` - Token info
+- `GET /api/v2/networks/{network}/tokens/{address}/pools` - Token pools
+
+### Simple API
+- `GET /api/v2/simple/networks/{network}/token_price/{addresses}` - Token prices
+
+### Status
+- `GET /api/v2/status` - Collector status
+- `GET /health` - Health check
+
+### Supported Networks
 
 - `ethereum`
 - `base`
@@ -37,6 +65,15 @@ Once deployed, the self-hosted API will be available at:
 - `arbitrum`
 - `elysium`
 - `robinhood`
+- `polygon`
+- `avalanche`
+- `optimism`
+- `sonic`
+- `gnosis`
+- `metis`
+- `linea`
+- `blast`
+- `zksync`
 
 ## Environment Variables
 
@@ -47,9 +84,23 @@ GECKOTERMINAL_SELF_HOSTED_URL=http://172.31.27.246:8000
 ```
 
 Or for the frontend:
+
 ```bash
 VITE_GECKOTERMINAL_SELF_HOSTED_URL=http://172.31.27.246:8000
 ```
+
+## Collector Polling Strategy
+
+The collector uses aggressive polling since rate limits no longer apply:
+
+| Pool Type | Poll Interval | Description |
+|-----------|---------------|-------------|
+| Active pools | 10s | Pools being actively requested via API |
+| New pools | 30-60s | During active hours (09:00-03:00 UTC) |
+| Trending pools | 5min | Top pools by volume/transactions |
+| Quiet hours | 5-10min | Outside active hours |
+
+The collector automatically tracks which pools are being requested and prioritizes syncing those.
 
 ## Status
 
@@ -57,15 +108,15 @@ VITE_GECKOTERMINAL_SELF_HOSTED_URL=http://172.31.27.246:8000
 - [x] Aurora Serverless v2 cluster created
 - [x] Security groups configured
 - [x] Secrets stored in Secrets Manager
-- [ ] GeckoTerminal collector installed (in progress)
+- [x] API v2 implemented with all GeckoTerminal endpoints
+- [x] Collector optimized with active pool tracking
 - [ ] Redis deployed
-- [ ] API endpoints configured
 - [ ] Services migrated to self-hosted
 
 ## Migration Plan
 
-1. **Collector Setup** - Install geckoterminal_collector to poll and cache data
-2. **API Layer** - Deploy FastAPI/Flask to expose cached data
+1. **Collector Setup** ✅ - API v2 and collector ready
+2. **API Layer** ✅ - FastAPI with full v2 endpoint support
 3. **Test** - Verify endpoint returns valid OHLCV candles
 4. **Migrate Worker** - Update overnight-desk-live to use self-hosted endpoint
 5. **Migrate Frontend** - Update overnight-desk-live-web to use self-hosted endpoint
